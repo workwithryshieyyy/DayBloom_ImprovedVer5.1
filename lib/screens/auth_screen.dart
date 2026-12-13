@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import '../db.dart';
 import '../theme.dart';
@@ -54,10 +53,8 @@ class _AuthScreenState extends State<AuthScreen> {
 
       if (id != null) {
         await loadThemeFor(id);
-
-        // New accounts can enter DayBloom immediately.
-        // Creating a task list is optional.
-        await AppDb.instance.completeOnboarding(id);
+        // Onboarding is NOT completed here. New accounts start with
+        // onboarding_done = 0, so HomeShell shows the welcome/feature preview.
       }
     } catch (e) {
       if (!mounted) return;
