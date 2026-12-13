@@ -461,21 +461,6 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
                     value: value, child: Text('$value minutes before'))).toList(),
                   onChanged: (value) => setState(() => _reminderMinutes = value ?? 10),
                 ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final entry in const [(15, '15 min'), (30, '30 min'), (45, '45 min'), (60, '1 hr'), (120, '2 hr')])
-                    ActionChip(
-                      label: Text(entry.$2),
-                      onPressed: () => setState(() {
-                        final end = _start + entry.$1;
-                        _end = end > 1439 ? 1439 : end;
-                      }),
-                    ),
-                ],
-              ),
               gap,
               DropdownButtonFormField<String>(
                 initialValue: _repeat,
