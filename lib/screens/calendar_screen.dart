@@ -20,8 +20,6 @@ class CalendarScreen extends StatefulWidget {
 class _CalendarScreenState extends State<CalendarScreen> {
   DateTime _day = DateTime.now();
   List<Activity> _items = [];
-  bool _monthView = false;
-  Set<int> _busyDays = {};
   Map<int, Map<String, Object?>> _checkins = {};
   bool _wakeupAdjusted = false;
   bool _timelineView = true;
@@ -54,15 +52,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final items = await AppDb.instance.activitiesOn(widget.userId, date);
     final checkins = await AppDb.instance.checkinsOn(widget.userId, date);
     final wakeupAdjusted = await AppDb.instance.dailyAdjustmentExists(widget.userId, date, 'wake_up_adjustment');
-    final busy = <int>{};
-    if (_monthView) {
-      final count = DateTime(day.year, day.month + 1, 0).day;
-      for (var n = 1; n <= count; n++) {
-        final list = await AppDb.instance.activitiesOn(
-            widget.userId, dateKey(DateTime(day.year, day.month, n)));
-        if (list.isNotEmpty) busy.add(n);
-      }
-    }
     final profile = await AppDb.instance.user(widget.userId);
     int toMin(String v) {
       final p = v.split(':');
@@ -76,7 +65,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
       _sleepMin = sleepMin;
       _items = items;
       _checkins = checkins;
-      _busyDays = busy;
       _wakeupAdjusted = wakeupAdjusted;
       _shouldPositionTimeline = true;
     });
@@ -311,7 +299,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   Future<void> _quickCreate(int start) async {
     final title = TextEditingController();
-    var category = 'Personal';
+    const category = 'Personal';
     var duration = 60;
     var moreOptions = false;
     final result = await showModalBottomSheet<bool>(
@@ -328,12 +316,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
               onChanged: (_) => setSheetState(() {}),
               decoration: const InputDecoration(labelText: 'What are you doing?', hintText: 'e.g. Study for databases')),
             const SizedBox(height: 10),
-            DropdownButtonFormField<String>(initialValue: category,
-              decoration: const InputDecoration(labelText: 'Calendar category'),
-              items: const ['School', 'Work', 'Personal', 'Fitness', 'Self-care', 'Other']
-                .map((value) => DropdownMenuItem(value: value, child: Text(value))).toList(),
-              onChanged: (value) { if (value != null) setSheetState(() => category = value); }),
-            const SizedBox(height: 12),
             const Text('Duration', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Wrap(spacing: 8, children: [for (final item in [15, 30, 45, 60, 120])
@@ -417,7 +399,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Widget _timelineGrid() {
     final cs = context.cs;
     const hourH = 64.0;
-    const labelW = 54.0;
+    const labelW = 68.0;
     var first = _wakeMin ~/ 60;
     var last = (_sleepMin + 59) ~/ 60;
     for (final a in _items) {
@@ -430,7 +412,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final gridHeight = (last - first) * hourH;
     // Extra breathing room keeps the first and final hour labels fully visible.
     const edgePad = 16.0;
-    final height = gridHeight + edgePad * 2;
+    final height = gridHeight + edgePad * 2 + hourH;
     double topOf(int minute) => edgePad + (minute - first * 60) / 60 * hourH;
 
     final placements = timelineLayout(_items);
@@ -693,40 +675,42 @@ class _CalendarScreenState extends State<CalendarScreen> {
     return widgets;
   }
 
-  void _move(int direction, {bool byDay = false}) {
-    _select(_monthView
-        ? DateTime(_day.year, _day.month + direction, 1)
-        : _shift(_day, byDay ? direction : 7 * direction));
+  void _move(int direction) {
+    _select(_shift(_day, direction));
   }
 
   Widget _dayCell(DateTime date, String label) {
     final cs = context.cs;
     final selected = dateKey(date) == dateKey(_day);
     final isToday = dateKey(date) == dateKey(DateTime.now());
-    final busy = _monthView && _busyDays.contains(date.day);
     return Semantics(
       button: true,
-      label: '${MaterialLocalizations.of(context).formatFullDate(date)}${busy ? ', has activities' : ''}',
+      label: MaterialLocalizations.of(context).formatFullDate(date),
       selected: selected,
       child: GestureDetector(
         onTap: () => _select(date),
         child: Container(
           margin: const EdgeInsets.all(2),
+          constraints: const BoxConstraints(minHeight: 54),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected
-                ? cs.primary
-                : (busy ? cs.primaryContainer : cs.surfaceContainerLowest),
-            borderRadius: BorderRadius.circular(16),
+            color: selected ? cs.primary : cs.surfaceContainerLowest,
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(
-                color: isToday && !selected ? cs.secondary : Colors.transparent, width: 2),
+              color: isToday && !selected ? cs.secondary : Colors.transparent,
+              width: 2,
+            ),
           ),
-          child: Text(busy ? '$label\n•' : label,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  color: selected ? cs.onPrimary : cs.onSurface,
-                  fontWeight: isToday ? FontWeight.w900 : FontWeight.w600,
-                  height: 1.1)),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: selected ? cs.onPrimary : cs.onSurface,
+              fontWeight: isToday || selected ? FontWeight.w900 : FontWeight.w600,
+              height: 1.2,
+              fontSize: 12,
+            ),
+          ),
         ),
       ),
     );
@@ -734,32 +718,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   Widget _dateGrid() {
     const names = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-    final cells = <Widget>[];
-    if (_monthView) {
-      final blanks = DateTime(_day.year, _day.month, 1).weekday % 7;
-      final count = DateTime(_day.year, _day.month + 1, 0).day;
-      for (final name in names) {
-        cells.add(Center(child: Text(name)));
-      }
-      for (var i = 0; i < blanks; i++) {
-        cells.add(const SizedBox());
-      }
-      for (var n = 1; n <= count; n++) {
-        cells.add(_dayCell(DateTime(_day.year, _day.month, n), '$n'));
-      }
-    } else {
-      final sunday = _shift(_day, -(_day.weekday % 7));
-      for (var i = 0; i < 7; i++) {
-        final date = _shift(sunday, i);
-        cells.add(_dayCell(date, '${names[i]}\n${date.day}'));
-      }
-    }
-    return GridView.count(
-      crossAxisCount: 7,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      childAspectRatio: _monthView ? 1 : 0.8,
-      children: cells,
+    final sunday = _shift(_day, -(_day.weekday % 7));
+    return Row(
+      children: [
+        for (var i = 0; i < 7; i++)
+          Expanded(
+            child: _dayCell(
+              _shift(sunday, i),
+              '${names[i]}\n${_shift(sunday, i).day}',
+            ),
+          ),
+      ],
     );
   }
 
@@ -779,40 +748,65 @@ class _CalendarScreenState extends State<CalendarScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: ListView(
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragEnd: (details) {
+          final velocity = details.primaryVelocity ?? 0;
+          if (velocity.abs() < 250) return;
+          _move(velocity < 0 ? 1 : -1);
+        },
+        child: ListView(
         controller: _pageController,
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
         children: [
-          Center(
-            child: SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(
-                    value: false, icon: Icon(Icons.view_week_rounded), label: Text('Week')),
-                ButtonSegment(
-                    value: true, icon: Icon(Icons.calendar_view_month_rounded), label: Text('Month')),
-              ],
-              selected: {_monthView},
-              onSelectionChanged: (v) {
-                setState(() => _monthView = v.first);
-                _load();
-              },
+          Container(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+            decoration: BoxDecoration(
+              color: context.cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: context.cs.outlineVariant.withValues(alpha: 0.55),
+              ),
             ),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              IconButton(onPressed: () => _move(-1), icon: const Icon(Icons.chevron_left_rounded)),
-              Text(_monthView ? texts.formatMonthYear(_day) : texts.formatMediumDate(_day),
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-              IconButton(onPressed: () => _move(1), icon: const Icon(Icons.chevron_right_rounded)),
-            ],
-          ),
-          _dateGrid(),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            child: Text(
-              'Use the arrows to move between days or months. Tap a block to view or change it.',
-              style: TextStyle(color: context.cs.onSurfaceVariant, fontSize: 14),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Previous day',
+                      onPressed: () => _move(-1),
+                      icon: const Icon(Icons.chevron_left_rounded),
+                    ),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          Text(
+                            texts.formatFullDate(_day),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 16,
+                            ),
+                          ),
+                          Text(
+                            'Swipe left or right to change day',
+                            style: TextStyle(
+                              color: context.cs.onSurfaceVariant,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Next day',
+                      onPressed: () => _move(1),
+                      icon: const Icon(Icons.chevron_right_rounded),
+                    ),
+                  ],
+                ),
+                _dateGrid(),
+              ],
             ),
           ),
           if (isToday)
@@ -830,7 +824,7 @@ Column(
   crossAxisAlignment: CrossAxisAlignment.start,
   children: [
     SectionTitle(
-      texts.formatFullDate(_day),
+      'Your schedule',
       icon: Icons.event_note_rounded,
     ),
     const SizedBox(height: 14),
@@ -902,6 +896,7 @@ Column(
             _timelineGrid(),
           const SizedBox(height: 24),
         ],
+        ),
       ),
     );
   }
