@@ -515,7 +515,7 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
               ],
               SwitchListTile(
                   title: const Text('Fixed commitment'),
-                  subtitle: const Text('Rescue My Day will not move it'),
+                  subtitle: const Text('Adjusting your day will not move it'),
                   value: _fixed,
                   onChanged: (v) => setState(() => _fixed = v)),
               SwitchListTile(
