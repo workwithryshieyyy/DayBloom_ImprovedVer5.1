@@ -1073,6 +1073,20 @@ class AppDb {
         'created_at': DateTime.now().toIso8601String(),
       });
 
+  /// Minutes-after-midnight at which [action] was recorded for [date]
+  /// (for 'wake_up_adjustment' this is when the user tapped "I'm awake").
+  Future<int?> dailyAdjustmentMinute(int userId, String date, String action) async {
+    final rows = await (await db).query('daily_adjustments',
+        columns: ['created_at'],
+        where: 'user_id = ? AND date = ? AND action = ?',
+        whereArgs: [userId, date, action],
+        orderBy: 'id DESC',
+        limit: 1);
+    if (rows.isEmpty) return null;
+    final at = DateTime.tryParse(rows.first['created_at'] as String? ?? '');
+    return at == null ? null : at.hour * 60 + at.minute;
+  }
+
   Future<bool> dailyAdjustmentExists(int userId, String date, String action) async {
     final rows = await (await db).query('daily_adjustments',
         columns: ['id'],
