@@ -25,6 +25,7 @@ class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   bool _checkingOnboarding = true;
   bool _needsOnboarding = false;
+  int? _selectedTaskListId;
 
   @override
   void initState() {
@@ -48,6 +49,21 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _quickAdd() async {
+    if (_index == 2) {
+      final result = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => TaskFormScreen(
+            userId: widget.userId,
+            initialListId: _selectedTaskListId,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      notifyDataChanged();
+      if (result != null) _taskSaved(result);
+      return;
+    }
+
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -122,7 +138,11 @@ class _HomeShellState extends State<HomeShell> {
         onTaskSaved: _taskSaved,
       ),
       CalendarScreen(userId: widget.userId),
-      TasksScreen(userId: widget.userId, onTaskSaved: _taskSaved),
+      TasksScreen(
+        userId: widget.userId,
+        onTaskSaved: _taskSaved,
+        onSelectedListChanged: (id) => _selectedTaskListId = id,
+      ),
       ProgressScreen(userId: widget.userId),
       SettingsScreen(userId: widget.userId),
     ];
