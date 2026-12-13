@@ -26,6 +26,7 @@ class _HomeShellState extends State<HomeShell> {
   bool _checkingOnboarding = true;
   bool _needsOnboarding = false;
   int? _selectedTaskListId;
+  final GlobalKey<CalendarScreenState> _calendarKey = GlobalKey<CalendarScreenState>();
 
   @override
   void initState() {
@@ -49,6 +50,12 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _quickAdd() async {
+    // Calendar tab: only time blocks can be added here.
+    if (_index == 1) {
+      await _calendarKey.currentState?.addTimeBlock();
+      return;
+    }
+    // Tasks tab: only tasks can be added here.
     if (_index == 2) {
       final result = await Navigator.of(context).push<String>(
         MaterialPageRoute(
@@ -137,7 +144,7 @@ class _HomeShellState extends State<HomeShell> {
           builder: (_) => EndOfDayReviewScreen(userId: widget.userId))),
         onTaskSaved: _taskSaved,
       ),
-      CalendarScreen(userId: widget.userId),
+      CalendarScreen(key: _calendarKey, userId: widget.userId),
       TasksScreen(
         userId: widget.userId,
         onTaskSaved: _taskSaved,
@@ -148,11 +155,18 @@ class _HomeShellState extends State<HomeShell> {
     ];
     return Scaffold(
       body: SafeArea(child: pages[_index]),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _quickAdd,
-        tooltip: 'Add a task or time block',
-        child: const Icon(Icons.add_rounded),
-      ),
+      // Quick add only on Home, Calendar and Tasks (not Progress or Profile).
+      floatingActionButton: _index <= 2
+          ? FloatingActionButton(
+              onPressed: _quickAdd,
+              tooltip: _index == 1
+                  ? 'Add a time block'
+                  : _index == 2
+                      ? 'Add a task'
+                      : 'Add a task or time block',
+              child: const Icon(Icons.add_rounded),
+            )
+          : null,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
@@ -249,7 +263,7 @@ class OnboardingScreen extends StatelessWidget {
             ),
             const SizedBox(height: 18),
             _step(context, Icons.calendar_month_rounded, 'Plan when it works for you',
-                'Add activities in Calendar and choose the days they repeat.'),
+                'Add time blocks in Calendar and choose the days they repeat.'),
             _step(context, Icons.battery_charging_full_rounded, 'Check your energy',
                 'Choose Low, Moderate, or High. DayBloom uses this to make gentler or more focused suggestions.'),
             _step(context, Icons.healing_rounded, 'Adjust when plans change',
