@@ -48,8 +48,50 @@ jobs:
               ../daybloom_android_scaffold
             cp -R ../daybloom_android_scaffold/android ./android
           fi
+
           sed -i 's/android:label="[^"]*"/android:label="DayBloom"/' \
             android/app/src/main/AndroidManifest.xml
+
+      - name: Fix Kotlin Gradle Plugin version
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          files = [
+              Path("android/settings.gradle.kts"),
+              Path("android/settings.gradle"),
+          ]
+
+          found = False
+
+          for path in files:
+              if not path.exists():
+                  continue
+
+              lines = path.read_text(encoding="utf-8").splitlines()
+              updated = []
+
+              for line in lines:
+                  if "org.jetbrains.kotlin" in line and "2.3.20" in line:
+                      line = line.replace("2.3.20", "2.4.20")
+                      found = True
+                  updated.append(line)
+
+              path.write_text(
+                  "\n".join(updated) + "\n",
+                  encoding="utf-8"
+              )
+
+          if found:
+              print("Updated Kotlin Gradle Plugin to 2.4.20")
+          else:
+              print("No Kotlin 2.3.20 declaration found.")
+              for path in files:
+                  if path.exists():
+                      print(f"\n--- {path} ---")
+                      print(path.read_text(encoding="utf-8"))
+          PY
 
       - name: Patch Android notification configuration
         run: python3 tool/patch_android.py
@@ -80,11 +122,9 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
-      
       - name: Analyze Dart source
         continue-on-error: true
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
-
 
       - name: Run all project tests
         run: flutter test
