@@ -6,13 +6,13 @@ import '../notifications.dart';
 import '../logic.dart';
 import '../validators.dart';
 
-const categories = ['School', 'Work', 'Personal', 'Fitness', 'Self-care', 'Other'];
 const priorities = ['High', 'Medium', 'Low'];
 
 class TaskFormScreen extends StatefulWidget {
-  const TaskFormScreen({super.key, required this.userId, this.task});
+  const TaskFormScreen({super.key, required this.userId, this.task, this.initialListId});
   final int userId;
   final Map<String, Object?>? task;
+  final int? initialListId;
   @override
   State<TaskFormScreen> createState() => _TaskFormScreenState();
 }
@@ -26,7 +26,6 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
   final _step = TextEditingController();
   bool _saving = false;
   int? _id;
-  String _category = categories.first;
   String _priority = 'Medium';
   String _repeat = 'none';
   Set<int> _repeatDays = {};
@@ -57,7 +56,6 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
     final duration = t['duration'] as int;
     _durationHours.text = '${duration ~/ 60}';
     _durationMinutes.text = '${duration % 60}';
-    _category = t['category'] as String;
     _listId = t['list_id'] as int?;
     _priority = t['priority'] as String;
     _deadline = t['deadline'] as String?;
@@ -76,7 +74,14 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
     if (!mounted) return;
     setState(() {
       _lists = lists;
-      _listId ??= lists.isNotEmpty ? lists.first['id'] as int : null;
+      if (widget.task == null) {
+        final requestedId = widget.initialListId;
+        _listId = lists.any((list) => list['id'] == requestedId)
+            ? requestedId
+            : (lists.isNotEmpty ? lists.first['id'] as int : null);
+      } else if (!_lists.any((list) => list['id'] == _listId)) {
+        _listId = lists.isNotEmpty ? lists.first['id'] as int : null;
+      }
     });
   }
 
@@ -175,7 +180,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
           : await AppDb.instance.activitiesForTask(_id!);
       final selectedList = _lists.firstWhere(
         (list) => list['id'] == _listId,
-        orElse: () => {'name': _category},
+        orElse: () => {'name': 'Personal'},
       );
 
       // Save the task first. Notification scheduling is handled separately so
@@ -392,20 +397,6 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                   controller: _description,
                   maxLines: 2,
                   decoration: const InputDecoration(labelText: 'Description (optional)')),
-              gap,
-              DropdownButtonFormField<int>(
-                key: ValueKey(_listId),
-                initialValue: _lists.any((list) => list['id'] == _listId) ? _listId : null,
-                decoration: const InputDecoration(labelText: 'List'),
-                items: [
-                  for (final list in _lists)
-                    DropdownMenuItem<int>(
-                      value: list['id'] as int,
-                      child: Text(list['name'] as String),
-                    ),
-                ],
-                onChanged: (value) => setState(() => _listId = value),
-              ),
               gap,
               DropdownButtonFormField<String>(
                 initialValue: _priority,
