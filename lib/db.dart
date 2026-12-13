@@ -528,7 +528,14 @@ class AppDb {
   }
 
   Future<int> saveTask(int? id, Map<String, Object?> values) async {
-    final d = await db;
+    final database = await db;
+    // One transaction: the task and its Calendar block are saved together or
+    // not at all, so a failure can never leave a half-saved task.
+    return database.transaction((d) => _saveTaskIn(d, id, values));
+  }
+
+  Future<int> _saveTaskIn(
+      DatabaseExecutor d, int? id, Map<String, Object?> values) async {
     final taskId = id == null
         ? await d.insert('tasks', values)
         : id;
