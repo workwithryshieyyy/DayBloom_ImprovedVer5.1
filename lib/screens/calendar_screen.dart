@@ -867,3 +867,42 @@ Column(
     ),
   ],
 ),
+          const SizedBox(height: 16),
+          if (_items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.event_available_rounded,
+                      size: 42,
+                      color: context.cs.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Nothing scheduled for this day.',
+                      style: TextStyle(
+                        color: context.cs.onSurfaceVariant,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.tonalIcon(
+                      onPressed: () => _quickCreate(_wakeMin),
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('Add activity'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            _timelineGrid(),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+}
