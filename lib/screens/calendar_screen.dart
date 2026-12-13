@@ -14,14 +14,27 @@ class CalendarScreen extends StatefulWidget {
   const CalendarScreen({super.key, required this.userId});
   final int userId;
   @override
-  State<CalendarScreen> createState() => _CalendarScreenState();
+  State<CalendarScreen> createState() => CalendarScreenState();
 }
 
-class _CalendarScreenState extends State<CalendarScreen> {
+/// Wake-up / sleep markers drawn on every day of the timeline. They come from
+/// the Profile times (not stored as activities) so they never affect progress,
+/// reminders or Rescue My Day.
+class _DayMark {
+  const _DayMark(this.label, this.start, this.end, this.icon, {this.adjusted = false});
+  final String label;
+  final int start;
+  final int end;
+  final IconData icon;
+  final bool adjusted;
+}
+
+class CalendarScreenState extends State<CalendarScreen> {
   DateTime _day = DateTime.now();
   List<Activity> _items = [];
   Map<int, Map<String, Object?>> _checkins = {};
   bool _wakeupAdjusted = false;
+  List<_DayMark> _marks = [];
   bool _timelineView = true;
   int _wakeMin = 6 * 60;
   int _sleepMin = 22 * 60;
@@ -52,6 +65,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final items = await AppDb.instance.activitiesOn(widget.userId, date);
     final checkins = await AppDb.instance.checkinsOn(widget.userId, date);
     final wakeupAdjusted = await AppDb.instance.dailyAdjustmentExists(widget.userId, date, 'wake_up_adjustment');
+    final actualWake = wakeupAdjusted
+        ? await AppDb.instance.dailyAdjustmentMinute(widget.userId, date, 'wake_up_adjustment')
+        : null;
     final profile = await AppDb.instance.user(widget.userId);
     int toMin(String v) {
       final p = v.split(':');
@@ -66,9 +82,38 @@ class _CalendarScreenState extends State<CalendarScreen> {
       _items = items;
       _checkins = checkins;
       _wakeupAdjusted = wakeupAdjusted;
+      _marks = _buildMarks(wakeMin, sleepMin, actualWake);
       _shouldPositionTimeline = true;
     });
     _positionTimelineAfterLayout();
+  }
+
+  List<_DayMark> _buildMarks(int wake, int sleep, int? actualWake) {
+    final marks = <_DayMark>[];
+    final wakeStart = (actualWake != null && actualWake > wake) ? actualWake : wake;
+    marks.add(_DayMark('Wake up', wakeStart,
+        wakeStart + 30 > 1439 ? 1439 : wakeStart + 30, Icons.wb_sunny_rounded,
+        adjusted: wakeStart != wake));
+    if (sleep > wake) {
+      if (sleep < 1439) marks.add(_DayMark('Sleep', sleep, 1439, Icons.bedtime_rounded));
+    } else if (sleep > 0) {
+      // Sleep time after midnight: the night's sleep shows at the top of the day.
+      marks.add(_DayMark('Sleep', 0, sleep, Icons.bedtime_rounded));
+    }
+    return marks;
+  }
+
+  /// Called by the shared + button when the Calendar tab is open: Calendar
+  /// only adds time blocks.
+  Future<void> addTimeBlock() {
+    var start = _wakeMin;
+    if (_isToday) {
+      final now = DateTime.now();
+      final rounded = ((now.hour * 60 + now.minute + 14) ~/ 15) * 15;
+      if (rounded > start) start = rounded;
+    }
+    if (start > 1380) start = 1380;
+    return _quickCreate(start);
   }
 
   void _tryPositionTimeline() {
@@ -180,16 +225,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
       return activity.start + delay < 1439 && activity.end + delay <= 1439;
     }).toList();
 
-    if (candidates.isEmpty) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('There are no flexible blocks to shift. Your schedule can stay as planned.')),
-      );
-      return;
-    }
-
+    // The Wake up marker always moves to the time you actually woke up.
+    // Flexible blocks only shift if you choose them below.
     final selectedIds = candidates.map((activity) => activity.id).toSet();
-    final selected = await showDialog<Set<int>>(
+    final Set<int>? selected = candidates.isEmpty ? <int>{} : await showDialog<Set<int>>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
@@ -240,7 +279,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ),
       ),
     );
-    if (selected == null || selected.isEmpty || !mounted) return;
+    if (selected == null || !mounted) return;
 
     final messenger = ScaffoldMessenger.of(context);
     final daySnap = await AppDb.instance.daySnapshot(widget.userId, today);
@@ -265,9 +304,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
       'wake_up_adjustment',
     );
     await _load();
-    showUndo(messenger, 'Your selected blocks were shifted for today', () async {
+    showUndo(
+        messenger,
+        selected.isEmpty
+            ? 'Your wake-up time was updated for today'
+            : 'Your wake-up time and selected blocks were updated for today',
+        () async {
       await AppDb.instance.restoreDaySnapshot(widget.userId, today, daySnap);
       await AppDb.instance.removeAdjustment(adjustmentId);
+      await _load();
     });
   }
 
@@ -407,6 +452,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
       final e = (a.end + 59) ~/ 60;
       if (e > last) last = e;
     }
+    for (final m in _marks) {
+      if (m.start ~/ 60 < first) first = m.start ~/ 60;
+      final e = (m.end + 59) ~/ 60;
+      if (e > last) last = e;
+    }
     if (last > 24) last = 24;
     if (last <= first) last = first + 1;
     final gridHeight = (last - first) * hourH;
@@ -495,6 +545,47 @@ class _CalendarScreenState extends State<CalendarScreen> {
                             },
                           ),
                         ),
+                        // Wake up / sleep markers (drawn under real blocks).
+                        for (final mark in _marks)
+                          Positioned(
+                            top: topOf(mark.start) + 1,
+                            left: 1,
+                            right: 1,
+                            height: ((mark.end - mark.start) / 60 * hourH - 2)
+                                .clamp(26.0, double.infinity)
+                                .toDouble(),
+                            child: IgnorePointer(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: cs.surfaceContainerHighest.withOpacity(0.7),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: cs.outlineVariant),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(mark.icon, size: 16, color: cs.onSurfaceVariant),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        mark.start == 0
+                                            ? '${mark.label} until ${clock(mark.end)}'
+                                            : '${mark.label} · ${clock(mark.start)}${mark.adjusted ? ' (adjusted)' : ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         for (var i = 0; i < _items.length; i++)
                           Builder(builder: (context) {
                             final activity = _items[i];
@@ -864,36 +955,19 @@ Column(
           const SizedBox(height: 16),
           if (_items.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 28),
+              padding: const EdgeInsets.only(bottom: 12),
               child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.event_available_rounded,
-                      size: 42,
-                      color: context.cs.onSurfaceVariant,
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'Nothing scheduled for this day.',
-                      style: TextStyle(
-                        color: context.cs.onSurfaceVariant,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton.tonalIcon(
-                      onPressed: () => _quickCreate(_wakeMin),
-                      icon: const Icon(Icons.add_rounded),
-                      label: const Text('Add activity'),
-                    ),
-                  ],
+                child: Text(
+                  'Nothing scheduled for this day. Tap + to add a time block.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: context.cs.onSurfaceVariant,
+                    fontSize: 14,
+                  ),
                 ),
               ),
-            )
-          else
-            _timelineGrid(),
+            ),
+          _timelineGrid(),
           const SizedBox(height: 24),
         ],
         ),
