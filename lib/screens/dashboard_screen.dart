@@ -6,7 +6,6 @@ import '../undo.dart';
 import '../validators.dart';
 import '../widgets.dart';
 import 'energy_screen.dart';
-import 'rescue_screen.dart';
 import 'task_form_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -283,9 +282,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(width: 10),
             Expanded(
                 child: ActionTile(
-                    icon: Icons.healing_rounded,
-                    label: 'Rescue day',
-                    onTap: () => _go(RescueScreen(userId: widget.userId)))),
+                    icon: Icons.calendar_month_rounded,
+                    label: 'Open calendar',
+                    onTap: () => widget.onOpenCalendar?.call())),
           ],
         ),
         const SizedBox(height: 8),
