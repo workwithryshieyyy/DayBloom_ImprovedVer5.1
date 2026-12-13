@@ -84,44 +84,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
-  Future<void> _open([Map<String, Object?>? task]) async {
-    await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => TaskFormScreen(userId: widget.userId, task: task)));
-    _load();
+ Future<void> _open([Map<String, Object?>? task]) async {
+  final result = await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => TaskFormScreen(
+        userId: widget.userId,
+        task: task,
+      ),
+    ),
+  );
+
+  if (!mounted) return;
+
+  await _load();
+
+  if (result == 'created') {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Task saved!'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  } else if (result == 'updated') {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Task updated!'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
-
-  Future<void> _go(Widget screen) async {
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
-    _load();
-  }
-
-  Widget _row(IconData icon, String label, String value, Color color) => Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-                color: color.withAlpha(38), borderRadius: BorderRadius.circular(14)),
-            child: Icon(icon, color: color, size: 23),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: context.cs.onSurfaceVariant)),
-                Text(value,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-              ],
-            ),
-          ),
-        ],
-      );
-
+}
   Widget _nextCard() {
     final cs = context.cs;
     final now = DateTime.now();
