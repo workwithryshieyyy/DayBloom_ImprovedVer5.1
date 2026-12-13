@@ -115,14 +115,20 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _finishOnboarding() async {
     await AppDb.instance.completeOnboarding(widget.userId);
-    final user = await AppDb.instance.user(widget.userId);
-    if (user['review_enabled'] != 0) {
-      final allowed = await DayBloomNotifications.instance.requestPermission();
-      await DayBloomNotifications.instance.scheduleEveningReview(
-        user['review_time'] as String? ?? '20:30', enabled: allowed);
-    }
+    // Enter the app first, so a notification problem can never trap the user
+    // on the welcome screen.
     if (!mounted) return;
     setState(() => _needsOnboarding = false);
+    try {
+      final user = await AppDb.instance.user(widget.userId);
+      if (user['review_enabled'] != 0) {
+        final allowed = await DayBloomNotifications.instance.requestPermission();
+        await DayBloomNotifications.instance.scheduleEveningReview(
+          user['review_time'] as String? ?? '20:30', enabled: allowed);
+      }
+    } catch (e) {
+      debugPrint('Notification setup failed: $e');
+    }
   }
 
   @override
