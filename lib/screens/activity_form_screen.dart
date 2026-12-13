@@ -32,6 +32,15 @@ class ActivityFormScreen extends StatefulWidget {
 }
 
 class _ActivityFormScreenState extends State<ActivityFormScreen> {
+  static const List<String> categories = [
+    'School',
+    'Work',
+    'Personal',
+    'Fitness',
+    'Self-care',
+    'Other',
+  ];
+
   final _form = GlobalKey<FormState>();
   final _title = TextEditingController();
   final _alternative = TextEditingController();
