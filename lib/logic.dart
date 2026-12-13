@@ -292,12 +292,13 @@ List<Suggestion> rescue(
     {Set<int> protectedActivityIds = const {},
     Set<int> protectedTaskIds = const {},
     bool lowEnergy = false,
-    int dayStart = 0}) {
+    int dayStart = 0,
+    bool protectUnderway = true}) {
   final affected = day.where((a) => a.end > now).toList();
   bool protected(Activity a) =>
       a.fixed ||
       protectedActivityIds.contains(a.id) ||
-      (a.start <= now && a.end > now) ||
+      (protectUnderway && a.start <= now && a.end > now) ||
       (a.taskId != null && protectedTaskIds.contains(a.taskId));
 
   final busy = <(int, int)>[
