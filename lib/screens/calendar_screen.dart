@@ -825,52 +825,45 @@ class _CalendarScreenState extends State<CalendarScreen> {
               ),
             ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(child: SectionTitle(texts.formatFullDate(_day), icon: Icons.event_note_rounded)),
-              TextButton.icon(
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => RoutinesScreen(userId: widget.userId))),
-                icon: const Icon(Icons.repeat_rounded, size: 18),
-                label: const Text('Routines'),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: SegmentedButton<bool>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: true, icon: Icon(Icons.view_timeline_rounded), label: Text('Timeline')),
-                ButtonSegment(value: false, icon: Icon(Icons.view_list_rounded), label: Text('List')),
-              ],
-              selected: {_timelineView},
-              onSelectionChanged: (v) {
-                setState(() {
-                  _timelineView = v.first;
-                  _shouldPositionTimeline = true;
-                });
-                if (v.first) _positionTimelineAfterLayout();
-              },
-            ),
-          ),
-          if (_timelineView)
-            _timelineGrid()
-          else if (_items.isEmpty)
-            const EmptyState('A free day. Tap Time block to add an activity.', icon: Icons.wb_sunny_rounded)
-          else
-            ..._timeline(),
-          if (!isToday)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: OutlinedButton.icon(
-                onPressed: () => _select(DateTime.now()),
-                icon: const Icon(Icons.today_rounded),
-                label: const Text('Back to today'),
+          
+Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+    SectionTitle(
+      texts.formatFullDate(_day),
+      icon: Icons.event_note_rounded,
+    ),
+    const SizedBox(height: 14),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: FilledButton.tonalIcon(
+        onPressed: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => RoutinesScreen(
+                userId: widget.userId,
               ),
             ),
-        ],
+          );
+        },
+        icon: const Icon(Icons.repeat_rounded, size: 19),
+        label: const Text(
+          'Manage routines',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 13,
+          ),
+        ),
+        style: FilledButton.styleFrom(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 13,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(15),
+          ),
+        ),
       ),
-    );
-  }
-}
+    ),
+  ],
+),
