@@ -104,17 +104,8 @@ class CalendarScreenState extends State<CalendarScreen> {
   }
 
   /// Called by the shared + button when the Calendar tab is open: Calendar
-  /// only adds time blocks.
-  Future<void> addTimeBlock() {
-    var start = _wakeMin;
-    if (_isToday) {
-      final now = DateTime.now();
-      final rounded = ((now.hour * 60 + now.minute + 14) ~/ 15) * 15;
-      if (rounded > start) start = rounded;
-    }
-    if (start > 1380) start = 1380;
-    return _quickCreate(start);
-  }
+  /// only adds time blocks, using the same full form as the Home screen.
+  Future<void> addTimeBlock() => _open();
 
   void _tryPositionTimeline() {
     if (_shouldPositionTimeline) _positionTimelineAfterLayout();
@@ -248,88 +239,6 @@ class CalendarScreenState extends State<CalendarScreen> {
     }
   }
 
-  Future<void> _quickCreate(int start) async {
-    final title = TextEditingController();
-    const category = 'Personal';
-    var duration = 60;
-    var moreOptions = false;
-    final result = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(builder: (context, setSheetState) =>
-        Padding(
-          padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Add a time block', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 12),
-            TextField(controller: title, autofocus: true, textCapitalization: TextCapitalization.sentences,
-              onChanged: (_) => setSheetState(() {}),
-              decoration: const InputDecoration(labelText: 'What are you doing?', hintText: 'e.g. Study for databases')),
-            const SizedBox(height: 10),
-            const Text('Duration', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, children: [for (final item in [15, 30, 45, 60, 120])
-              ChoiceChip(label: Text(item == 60 ? '1h' : item == 120 ? '2h' : '${item}m'),
-                selected: duration == item, onSelected: (_) => setSheetState(() => duration = item))]),
-            const SizedBox(height: 12),
-            Text('Starts at ${clock(start)}', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            const SizedBox(height: 12),
-            OutlinedButton(onPressed: () { moreOptions = true; Navigator.pop(sheetContext, true); }, child: const Text('More options')),
-            FilledButton(onPressed: title.text.trim().isEmpty ? null : () => Navigator.pop(sheetContext, false),
-              child: const Text('Add block')),
-          ]),
-        )),
-    );
-    final name = title.text.trim();
-    title.dispose();
-    if (result == null || !mounted || name.isEmpty) return;
-    final effectiveStart = findFreeSlot(_items, start, duration,
-      _sleepMin > _wakeMin ? _sleepMin : 1439);
-    if (effectiveStart == null) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('There is no free space for that block today.')));
-      return;
-    }
-    if (result == true || moreOptions) {
-      await _open(null, effectiveStart, duration, name, category);
-      return;
-    }
-    final end = (effectiveStart + duration).clamp(1, 1439);
-    final newId = await AppDb.instance.saveActivity(null, {
-      'user_id': widget.userId,
-      'title': name,
-      'category': category,
-      'date': dateKey(_day),
-      'start_min': effectiveStart,
-      'end_min': end,
-      'fixed': 0,
-      'essential': 1,
-      'alternative': '',
-      'repeat': 'none',
-      'repeat_days': '',
-      'reminder_min': 10,
-      'reminder_enabled': 1,
-    });
-    final messenger = ScaffoldMessenger.of(context);
-    final granted = await DayBloomNotifications.instance.requestPermission();
-    if (granted) {
-      await DayBloomNotifications.instance.scheduleBlock(
-        id: newId, title: name, date: dateKey(_day), startMinute: effectiveStart,
-        minutesBefore: 10);
-    }
-    await _load();
-    showUndo(messenger, 'Time block added', () async {
-      await AppDb.instance.deleteActivity(newId);
-      await DayBloomNotifications.instance.cancelBlock(newId);
-      await _load();
-    });
-    if (isDayOverloaded(_items, _wakeMin, _sleepMin)) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Your day is looking quite full. You can still adjust your plan anytime.')));
-    }
-  }
-
   Future<void> _toggleBlockDone(Activity activity, bool done) async {
     if (activity.taskId != null) {
       if (_isToday) await _toggleLinkedTask(activity, done);
@@ -447,7 +356,7 @@ class CalendarScreenState extends State<CalendarScreen> {
                               minute = (minute ~/ 15) * 15;
                               if (minute > 1380) minute = 1380;
                               if (minute < 0) minute = 0;
-                              _quickCreate(minute);
+                              _open(null, minute, 60);
                             },
                           ),
                         ),
