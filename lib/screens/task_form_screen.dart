@@ -294,7 +294,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _message('Could not save your task. Please try again.');
+      _message('Could not save your task: $error');
     }
   }
 
