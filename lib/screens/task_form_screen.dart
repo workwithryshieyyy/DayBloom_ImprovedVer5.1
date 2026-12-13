@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import '../db.dart';
 import '../theme.dart';
@@ -179,6 +178,8 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
         orElse: () => {'name': _category},
       );
 
+      // Save the task first. Notification scheduling is handled separately so
+      // a notification issue cannot leave a successfully saved task on screen.
       final id = await AppDb.instance.saveTask(_id, {
         'user_id': widget.userId,
         'title': _title.text.trim(),
@@ -200,6 +201,8 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                 (_scheduledDate ?? dateKey(DateTime.now()))),
         'scheduled_date': _scheduledDate,
         'scheduled_start': _scheduledDate == null ? null : _scheduledStart,
+        // Keep the legacy database column empty. Tags are no longer part of
+        // the task creation interface.
         'tag': null,
         'reminder_enabled': _deadlineReminder && _deadline != null ? 1 : 0,
         'reminder_days_before': _reminderDaysBefore,
@@ -256,7 +259,8 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
           }
         }
       } catch (_) {
-        // Saving the task must not depend on notification scheduling.
+        // The task is already safely stored. A notification permission or
+        // scheduling error should not make the user save it a second time.
       }
 
       if (_scheduledDate != null) {
@@ -275,7 +279,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
             );
           }
         } catch (_) {
-          // Overload guidance must not block a saved task.
+          // Overload guidance is optional and must not block a saved task.
         }
       }
 
@@ -360,9 +364,10 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
     _loadSteps();
   }
 
+
   @override
   Widget build(BuildContext context) {
-    const gap = SizedBox(height: 20);
+    const gap = SizedBox(height: 16);
     return Scaffold(
       appBar: AppBar(
         title: Text(_id == null ? 'New task' : 'Task details'),
@@ -374,27 +379,19 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       body: Form(
         key: _form,
         child: SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.fromLTRB(
-            18,
-            22,
-            18,
-            MediaQuery.of(context).viewInsets.bottom + 36,
-          ),
+          padding: EdgeInsets.fromLTRB(16, 18, 16, MediaQuery.of(context).viewInsets.bottom + 28),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TextFormField(
-                controller: _title,
-                validator: validateTitle,
-                decoration: const InputDecoration(labelText: 'Title'),
-              ),
+                  controller: _title,
+                  validator: validateTitle,
+                  decoration: const InputDecoration(labelText: 'Title')),
               gap,
               TextFormField(
-                controller: _description,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Description (optional)'),
-              ),
+                  controller: _description,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Description (optional)')),
               gap,
               DropdownButtonFormField<int>(
                 key: ValueKey(_listId),
@@ -413,88 +410,54 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
               DropdownButtonFormField<String>(
                 initialValue: _priority,
                 decoration: const InputDecoration(labelText: 'Priority'),
-                items: [
-                  for (final p in priorities)
-                    DropdownMenuItem(value: p, child: Text(p)),
-                ],
-                onChanged: (v) => setState(() => _priority = v!),
+                items: [for (final p in priorities) DropdownMenuItem(value: p, child: Text(p))],
+                onChanged: (v) => _priority = v!,
               ),
               gap,
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _durationHours,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Hours', suffixText: 'hr'),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _durationMinutes,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Minutes', suffixText: 'min'),
-                    ),
-                  ),
-                ],
-              ),
+              Row(children: [
+                Expanded(child: TextFormField(
+                  controller: _durationHours,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Hours', suffixText: 'hr'),
+                )),
+                const SizedBox(width: 10),
+                Expanded(child: TextFormField(
+                  controller: _durationMinutes,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Minutes', suffixText: 'min'),
+                )),
+              ]),
               gap,
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(18),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Add to Calendar',
-                        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Choose a date and start time. DayBloom will create and keep the time block in sync automatically.',
-                        style: TextStyle(
-                          color: context.cs.onSurfaceVariant,
-                          fontSize: 13,
-                          height: 1.5,
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _pickScheduledDate,
-                              icon: const Icon(Icons.calendar_month_rounded),
-                              label: Text(_scheduledDate ?? 'Choose date'),
-                            ),
+                      const Text('Add to Calendar', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+                      const SizedBox(height: 8),
+                      Text('Choose a date and start time. DayBloom will create and keep the time block in sync automatically.', style: TextStyle(color: context.cs.onSurfaceVariant, fontSize: 13)),
+                      const SizedBox(height: 16),
+                      Row(children: [
+                        Expanded(child: OutlinedButton.icon(
+                          onPressed: _pickScheduledDate,
+                          icon: const Icon(Icons.calendar_month_rounded),
+                          label: Text(_scheduledDate ?? 'Choose date'),
+                        )),
+                        const SizedBox(width: 8),
+                        Expanded(child: OutlinedButton.icon(
+                          onPressed: _scheduledDate == null ? null : _pickScheduledTime,
+                          icon: const Icon(Icons.schedule_rounded),
+                          label: Text(_scheduledStart == null ? 'Choose time' : _clock(_scheduledStart!),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _scheduledDate == null ? null : _pickScheduledTime,
-                              icon: const Icon(Icons.schedule_rounded),
-                              label: Text(
-                                _scheduledStart == null ? 'Choose time' : _clock(_scheduledStart!),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_scheduledDate != null) ...[
-                        const SizedBox(height: 12),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: () => setState(() {
-                              _scheduledDate = null;
-                              _scheduledStart = null;
-                            }),
-                            icon: const Icon(Icons.close_rounded, size: 16),
-                            label: const Text('Remove schedule'),
-                          ),
-                        ),
-                      ],
+                        )),
+                      ]),
+                      if (_scheduledDate != null)
+                        Align(alignment: Alignment.centerRight, child: TextButton.icon(
+                          onPressed: () => setState(() { _scheduledDate = null; _scheduledStart = null; }),
+                          icon: const Icon(Icons.close_rounded, size: 16),
+                          label: const Text('Remove schedule'),
+                        )),
                     ],
                   ),
                 ),
@@ -510,44 +473,24 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                 ],
                 onChanged: (v) => setState(() {
                   _repeat = v!;
-                  if (_repeat == 'weekly' && _repeatDays.isEmpty) {
-                    _repeatDays = {DateTime.now().weekday};
-                  }
+                  if (_repeat == 'weekly' && _repeatDays.isEmpty) _repeatDays = {DateTime.now().weekday};
                 }),
               ),
               if (_repeat == 'weekly') ...[
-                const SizedBox(height: 18),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('Repeat on', style: TextStyle(fontWeight: FontWeight.w800)),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 9,
-                  runSpacing: 10,
-                  children: [
-                    for (var i = 0; i < 7; i++)
-                      FilterChip(
-                        label: Text(_weekdayLabels[i]),
-                        selected: _repeatDays.contains(i + 1),
-                        onSelected: (selected) => setState(() {
-                          if (selected) {
-                            _repeatDays.add(i + 1);
-                          } else if (_repeatDays.length > 1) {
-                            _repeatDays.remove(i + 1);
-                          }
-                        }),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Select one or more weekdays.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                const SizedBox(height: 14),
+                const Align(alignment: Alignment.centerLeft, child: Text('Repeat on', style: TextStyle(fontWeight: FontWeight.w800))),
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (var i = 0; i < 7; i++) FilterChip(
+                    label: Text(_weekdayLabels[i]),
+                    selected: _repeatDays.contains(i + 1),
+                    onSelected: (selected) => setState(() {
+                      if (selected) { _repeatDays.add(i + 1); }
+                      else if (_repeatDays.length > 1) { _repeatDays.remove(i + 1); }
+                    }),
                   ),
-                ),
+                ]),
+                Text('Select one or more weekdays.', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
               ],
               gap,
               OutlinedButton.icon(
@@ -556,7 +499,6 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                 label: Text(_deadline == null ? 'Set deadline (optional)' : 'Due $_deadline'),
               ),
               if (_deadline != null) ...[
-                const SizedBox(height: 12),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Remind me about this deadline'),
@@ -565,7 +507,6 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                   onChanged: (value) => setState(() => _deadlineReminder = value),
                 ),
                 if (_deadlineReminder) ...[
-                  const SizedBox(height: 12),
                   DropdownButtonFormField<int>(
                     initialValue: _reminderDaysBefore,
                     decoration: const InputDecoration(labelText: 'When should I remind you?'),
@@ -575,18 +516,12 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                     ],
                     onChanged: (value) => setState(() => _reminderDaysBefore = value ?? 0),
                   ),
-                  const SizedBox(height: 10),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: OutlinedButton.icon(
                       onPressed: () async {
-                        final picked = await showTimePicker(
-                          context: context,
-                          initialTime: _deadlineReminderTime,
-                        );
-                        if (picked != null && mounted) {
-                          setState(() => _deadlineReminderTime = picked);
-                        }
+                        final picked = await showTimePicker(context: context, initialTime: _deadlineReminderTime);
+                        if (picked != null && mounted) setState(() => _deadlineReminderTime = picked);
                       },
                       icon: const Icon(Icons.schedule_rounded),
                       label: Text('Reminder at ${_deadlineReminderTime.format(context)}'),
@@ -594,17 +529,13 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                   ),
                 ],
               ],
-              const SizedBox(height: 30),
+              const SizedBox(height: 22),
               SizedBox(
-                height: 58,
+                height: 56,
                 child: FilledButton(
                   onPressed: _saving ? null : _save,
                   child: _saving
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
+                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
                       : Text(_id == null ? 'Save task' : 'Save changes'),
                 ),
               ),
