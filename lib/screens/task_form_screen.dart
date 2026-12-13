@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import '../db.dart';
 import '../theme.dart';
@@ -24,7 +25,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
   final _durationHours = TextEditingController(text: '0');
   final _durationMinutes = TextEditingController(text: '30');
   final _step = TextEditingController();
-  final _tag = TextEditingController();
+  bool _saving = false;
   int? _id;
   String _category = categories.first;
   String _priority = 'Medium';
@@ -50,7 +51,6 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
     _id = t['id'] as int;
     _title.text = t['title'] as String;
     _description.text = (t['description'] as String?) ?? '';
-    _tag.text = (t['tag'] as String?) ?? '';
     _deadlineReminder = t['reminder_enabled'] == 1;
     _reminderDaysBefore = (t['reminder_days_before'] as int?) ?? 0;
     final reminderParts = ((t['reminder_time'] as String?) ?? '09:00').split(':');
@@ -83,7 +83,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_title, _description, _durationHours, _durationMinutes, _step, _tag]) {
+    for (final c in [_title, _description, _durationHours, _durationMinutes, _step]) {
       c.dispose();
     }
     super.dispose();
@@ -138,6 +138,8 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
 
   Future<void> _save() async {
+    if (_saving) return;
+
     if (_lists.isEmpty) {
       _lists = await AppDb.instance.taskLists(widget.userId);
     }
@@ -153,6 +155,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       _message('Choose a start time or remove the calendar date.');
       return;
     }
+
     final hours = int.tryParse(_durationHours.text.trim()) ?? 0;
     final minutes = int.tryParse(_durationMinutes.text.trim()) ?? 0;
     final durationMinutes = hours * 60 + minutes;
@@ -164,82 +167,125 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       _message('This duration would run past midnight. Choose an earlier start time or shorter duration.');
       return;
     }
+
+    setState(() => _saving = true);
     final isNew = _id == null;
-    final linkedBefore = _id == null ? <Map<String, Object?>>[]
-        : await AppDb.instance.activitiesForTask(_id!);
-    final selectedList = _lists.firstWhere((list) => list['id'] == _listId, orElse: () => {'name': _category});
-    final id = await AppDb.instance.saveTask(_id, {
-      'user_id': widget.userId,
-      'title': _title.text.trim(),
-      'description': _description.text.trim(),
-      'category': selectedList['name'] as String,
-      'list_id': _listId,
-      'priority': _priority,
-      'deadline': _deadline,
-      'duration': durationMinutes,
-      'repeat': _repeat,
-      'repeat_days': _repeat == 'weekly' ? (_repeatDays.isEmpty ? DateTime.now().weekday.toString() : (_repeatDays.toList()..sort()).join(',')) : '',
-      'repeat_start': _id == null ? (_scheduledDate ?? dateKey(DateTime.now())) : (widget.task?['repeat_start'] as String? ?? (_scheduledDate ?? dateKey(DateTime.now()))),
-      'scheduled_date': _scheduledDate,
-      'scheduled_start': _scheduledDate == null ? null : _scheduledStart,
-      'tag': _tag.text.trim().isEmpty ? null : _tag.text.trim(),
-      'reminder_enabled': _deadlineReminder && _deadline != null ? 1 : 0,
-      'reminder_days_before': _reminderDaysBefore,
-      'reminder_time': '${_deadlineReminderTime.hour.toString().padLeft(2, '0')}:${_deadlineReminderTime.minute.toString().padLeft(2, '0')}',
-    });
-    if (!mounted) return;
-    var notificationsAllowed = false;
-    if (_deadlineReminder && _deadline != null) {
-      notificationsAllowed = await DayBloomNotifications.instance.requestPermission();
-      if (notificationsAllowed) {
-        await DayBloomNotifications.instance.scheduleDeadline(
-          id: id, title: _title.text.trim(), deadline: _deadline!,
-          time: '${_deadlineReminderTime.hour.toString().padLeft(2, '0')}:${_deadlineReminderTime.minute.toString().padLeft(2, '0')}',
-          daysBefore: _reminderDaysBefore);
+    try {
+      final linkedBefore = _id == null
+          ? <Map<String, Object?>>[]
+          : await AppDb.instance.activitiesForTask(_id!);
+      final selectedList = _lists.firstWhere(
+        (list) => list['id'] == _listId,
+        orElse: () => {'name': _category},
+      );
+
+      final id = await AppDb.instance.saveTask(_id, {
+        'user_id': widget.userId,
+        'title': _title.text.trim(),
+        'description': _description.text.trim(),
+        'category': selectedList['name'] as String,
+        'list_id': _listId,
+        'priority': _priority,
+        'deadline': _deadline,
+        'duration': durationMinutes,
+        'repeat': _repeat,
+        'repeat_days': _repeat == 'weekly'
+            ? (_repeatDays.isEmpty
+                ? DateTime.now().weekday.toString()
+                : (_repeatDays.toList()..sort()).join(','))
+            : '',
+        'repeat_start': _id == null
+            ? (_scheduledDate ?? dateKey(DateTime.now()))
+            : (widget.task?['repeat_start'] as String? ??
+                (_scheduledDate ?? dateKey(DateTime.now()))),
+        'scheduled_date': _scheduledDate,
+        'scheduled_start': _scheduledDate == null ? null : _scheduledStart,
+        'tag': null,
+        'reminder_enabled': _deadlineReminder && _deadline != null ? 1 : 0,
+        'reminder_days_before': _reminderDaysBefore,
+        'reminder_time': '${_deadlineReminderTime.hour.toString().padLeft(2, '0')}:${_deadlineReminderTime.minute.toString().padLeft(2, '0')}',
+      });
+
+      if (!mounted) return;
+
+      try {
+        var notificationsAllowed = false;
+        if (_deadlineReminder && _deadline != null) {
+          notificationsAllowed = await DayBloomNotifications.instance.requestPermission();
+          if (notificationsAllowed) {
+            await DayBloomNotifications.instance.scheduleDeadline(
+              id: id,
+              title: _title.text.trim(),
+              deadline: _deadline!,
+              time: '${_deadlineReminderTime.hour.toString().padLeft(2, '0')}:${_deadlineReminderTime.minute.toString().padLeft(2, '0')}',
+              daysBefore: _reminderDaysBefore,
+            );
+          }
+        } else {
+          await DayBloomNotifications.instance.cancelTask(id);
+        }
+
+        final linkedActivities = await AppDb.instance.activitiesForTask(id);
+        final linkedIds = linkedActivities
+            .map((activity) => activity['id'] as int)
+            .toSet();
+        for (final previous in linkedBefore) {
+          final previousId = previous['id'] as int;
+          if (!linkedIds.contains(previousId)) {
+            await DayBloomNotifications.instance.cancelBlock(previousId);
+          }
+        }
+        if (!notificationsAllowed &&
+            linkedActivities.any((activity) => activity['reminder_enabled'] == 1)) {
+          notificationsAllowed = await DayBloomNotifications.instance.requestPermission();
+        }
+        for (final activity in linkedActivities) {
+          final blockId = activity['id'] as int;
+          if (activity['reminder_enabled'] == 1 && notificationsAllowed) {
+            await DayBloomNotifications.instance.scheduleBlock(
+              id: blockId,
+              title: activity['title'] as String,
+              date: activity['date'] as String,
+              startMinute: activity['start_min'] as int,
+              minutesBefore: activity['reminder_min'] as int? ?? 10,
+              repeat: activity['repeat'] as String? ?? 'none',
+              repeatDays: activity['repeat_days'] as String? ?? '',
+            );
+          } else {
+            await DayBloomNotifications.instance.cancelBlock(blockId);
+          }
+        }
+      } catch (_) {
+        // Saving the task must not depend on notification scheduling.
       }
-    } else {
-      await DayBloomNotifications.instance.cancelTask(id);
-    }
-    final linkedActivities = await AppDb.instance.activitiesForTask(id);
-    final linkedIds = linkedActivities.map((activity) => activity['id'] as int).toSet();
-    for (final previous in linkedBefore) {
-      final previousId = previous['id'] as int;
-      if (!linkedIds.contains(previousId)) {
-        await DayBloomNotifications.instance.cancelBlock(previousId);
+
+      if (_scheduledDate != null) {
+        try {
+          final profile = await AppDb.instance.user(widget.userId);
+          int toMinutes(String value) {
+            final parts = value.split(':');
+            return int.parse(parts[0]) * 60 + int.parse(parts[1]);
+          }
+          final dayStart = toMinutes(profile['wake_time'] as String);
+          final dayEnd = toMinutes(profile['sleep_time'] as String);
+          final planned = await AppDb.instance.activitiesOn(widget.userId, _scheduledDate!);
+          if (isDayOverloaded(planned, dayStart, dayEnd > dayStart ? dayEnd : 1439) && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Your day is looking quite full. You can still adjust your plan anytime.')),
+            );
+          }
+        } catch (_) {
+          // Overload guidance must not block a saved task.
+        }
       }
-    }
-    if (!notificationsAllowed && linkedActivities.any((activity) => activity['reminder_enabled'] == 1)) {
-      notificationsAllowed = await DayBloomNotifications.instance.requestPermission();
-    }
-    for (final activity in linkedActivities) {
-      final blockId = activity['id'] as int;
-      if (activity['reminder_enabled'] == 1 && notificationsAllowed) {
-        await DayBloomNotifications.instance.scheduleBlock(
-          id: blockId, title: activity['title'] as String,
-          date: activity['date'] as String, startMinute: activity['start_min'] as int,
-          minutesBefore: activity['reminder_min'] as int? ?? 10,
-          repeat: activity['repeat'] as String? ?? 'none',
-          repeatDays: activity['repeat_days'] as String? ?? '');
-      } else {
-        await DayBloomNotifications.instance.cancelBlock(blockId);
-      }
-    }
-    if (_scheduledDate != null) {
-      final profile = await AppDb.instance.user(widget.userId);
-      int toMinutes(String value) { final parts = value.split(':'); return int.parse(parts[0]) * 60 + int.parse(parts[1]); }
-      final dayStart = toMinutes(profile['wake_time'] as String);
-      final dayEnd = toMinutes(profile['sleep_time'] as String);
-      final planned = await AppDb.instance.activitiesOn(widget.userId, _scheduledDate!);
-      if (isDayOverloaded(planned, dayStart, dayEnd > dayStart ? dayEnd : 1439) && mounted) {
-        _message('Your day is looking quite full. You can still adjust your plan anytime.');
-      }
-    }
-    if (!mounted) return;
-    if (isNew) {
-      setState(() => _id = id);
-      _message(_scheduledDate == null ? 'Task saved.' : 'Task saved and added to Calendar.');
-    } else {
-      Navigator.pop(context);
+
+      if (!mounted) return;
+      notifyDataChanged();
+      Navigator.of(context).pop(isNew ? 'created' : 'updated');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _message('Could not save your task. Please try again.');
     }
   }
 
@@ -314,10 +360,9 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
     _loadSteps();
   }
 
-
   @override
   Widget build(BuildContext context) {
-    const gap = SizedBox(height: 12);
+    const gap = SizedBox(height: 20);
     return Scaffold(
       appBar: AppBar(
         title: Text(_id == null ? 'New task' : 'Task details'),
@@ -329,23 +374,27 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       body: Form(
         key: _form,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.fromLTRB(
+            18,
+            22,
+            18,
+            MediaQuery.of(context).viewInsets.bottom + 36,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TextFormField(
-                  controller: _title,
-                  validator: validateTitle,
-                  decoration: const InputDecoration(labelText: 'Title')),
+                controller: _title,
+                validator: validateTitle,
+                decoration: const InputDecoration(labelText: 'Title'),
+              ),
               gap,
               TextFormField(
-                  controller: _description,
-                  maxLines: 2,
-                  decoration: const InputDecoration(labelText: 'Description (optional)')),
-              gap,
-              TextFormField(
-                  controller: _tag,
-                  decoration: const InputDecoration(labelText: 'Tag (optional)', hintText: 'e.g. Assignment, Errand')),
+                controller: _description,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Description (optional)'),
+              ),
               gap,
               DropdownButtonFormField<int>(
                 key: ValueKey(_listId),
@@ -364,54 +413,88 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
               DropdownButtonFormField<String>(
                 initialValue: _priority,
                 decoration: const InputDecoration(labelText: 'Priority'),
-                items: [for (final p in priorities) DropdownMenuItem(value: p, child: Text(p))],
-                onChanged: (v) => _priority = v!,
+                items: [
+                  for (final p in priorities)
+                    DropdownMenuItem(value: p, child: Text(p)),
+                ],
+                onChanged: (v) => setState(() => _priority = v!),
               ),
               gap,
-              Row(children: [
-                Expanded(child: TextFormField(
-                  controller: _durationHours,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Hours', suffixText: 'hr'),
-                )),
-                const SizedBox(width: 10),
-                Expanded(child: TextFormField(
-                  controller: _durationMinutes,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Minutes', suffixText: 'min'),
-                )),
-              ]),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _durationHours,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Hours', suffixText: 'hr'),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _durationMinutes,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Minutes', suffixText: 'min'),
+                    ),
+                  ),
+                ],
+              ),
               gap,
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Add to Calendar', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
-                      const SizedBox(height: 4),
-                      Text('Choose a date and start time. DayBloom will create and keep the time block in sync automatically.', style: TextStyle(color: context.cs.onSurfaceVariant, fontSize: 13)),
+                      const Text(
+                        'Add to Calendar',
+                        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                      ),
                       const SizedBox(height: 10),
-                      Row(children: [
-                        Expanded(child: OutlinedButton.icon(
-                          onPressed: _pickScheduledDate,
-                          icon: const Icon(Icons.calendar_month_rounded),
-                          label: Text(_scheduledDate ?? 'Choose date'),
-                        )),
-                        const SizedBox(width: 8),
-                        Expanded(child: OutlinedButton.icon(
-                          onPressed: _scheduledDate == null ? null : _pickScheduledTime,
-                          icon: const Icon(Icons.schedule_rounded),
-                          label: Text(_scheduledStart == null ? 'Choose time' : _clock(_scheduledStart!),
+                      Text(
+                        'Choose a date and start time. DayBloom will create and keep the time block in sync automatically.',
+                        style: TextStyle(
+                          color: context.cs.onSurfaceVariant,
+                          fontSize: 13,
+                          height: 1.5,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _pickScheduledDate,
+                              icon: const Icon(Icons.calendar_month_rounded),
+                              label: Text(_scheduledDate ?? 'Choose date'),
+                            ),
                           ),
-                        )),
-                      ]),
-                      if (_scheduledDate != null)
-                        Align(alignment: Alignment.centerRight, child: TextButton.icon(
-                          onPressed: () => setState(() { _scheduledDate = null; _scheduledStart = null; }),
-                          icon: const Icon(Icons.close_rounded, size: 16),
-                          label: const Text('Remove schedule'),
-                        )),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _scheduledDate == null ? null : _pickScheduledTime,
+                              icon: const Icon(Icons.schedule_rounded),
+                              label: Text(
+                                _scheduledStart == null ? 'Choose time' : _clock(_scheduledStart!),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_scheduledDate != null) ...[
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: () => setState(() {
+                              _scheduledDate = null;
+                              _scheduledStart = null;
+                            }),
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            label: const Text('Remove schedule'),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -427,23 +510,44 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                 ],
                 onChanged: (v) => setState(() {
                   _repeat = v!;
-                  if (_repeat == 'weekly' && _repeatDays.isEmpty) _repeatDays = {DateTime.now().weekday};
+                  if (_repeat == 'weekly' && _repeatDays.isEmpty) {
+                    _repeatDays = {DateTime.now().weekday};
+                  }
                 }),
               ),
               if (_repeat == 'weekly') ...[
-                const SizedBox(height: 6),
-                const Align(alignment: Alignment.centerLeft, child: Text('Repeat on', style: TextStyle(fontWeight: FontWeight.w800))),
-                Wrap(spacing: 6, children: [
-                  for (var i = 0; i < 7; i++) FilterChip(
-                    label: Text(_weekdayLabels[i]),
-                    selected: _repeatDays.contains(i + 1),
-                    onSelected: (selected) => setState(() {
-                      if (selected) { _repeatDays.add(i + 1); }
-                      else if (_repeatDays.length > 1) { _repeatDays.remove(i + 1); }
-                    }),
+                const SizedBox(height: 18),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Repeat on', style: TextStyle(fontWeight: FontWeight.w800)),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 9,
+                  runSpacing: 10,
+                  children: [
+                    for (var i = 0; i < 7; i++)
+                      FilterChip(
+                        label: Text(_weekdayLabels[i]),
+                        selected: _repeatDays.contains(i + 1),
+                        onSelected: (selected) => setState(() {
+                          if (selected) {
+                            _repeatDays.add(i + 1);
+                          } else if (_repeatDays.length > 1) {
+                            _repeatDays.remove(i + 1);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Select one or more weekdays.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
-                ]),
-                Text('Select one or more weekdays.', style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                ),
               ],
               gap,
               OutlinedButton.icon(
@@ -452,6 +556,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                 label: Text(_deadline == null ? 'Set deadline (optional)' : 'Due $_deadline'),
               ),
               if (_deadline != null) ...[
+                const SizedBox(height: 12),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Remind me about this deadline'),
@@ -460,6 +565,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                   onChanged: (value) => setState(() => _deadlineReminder = value),
                 ),
                 if (_deadlineReminder) ...[
+                  const SizedBox(height: 12),
                   DropdownButtonFormField<int>(
                     initialValue: _reminderDaysBefore,
                     decoration: const InputDecoration(labelText: 'When should I remind you?'),
@@ -469,12 +575,18 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                     ],
                     onChanged: (value) => setState(() => _reminderDaysBefore = value ?? 0),
                   ),
+                  const SizedBox(height: 10),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: OutlinedButton.icon(
                       onPressed: () async {
-                        final picked = await showTimePicker(context: context, initialTime: _deadlineReminderTime);
-                        if (picked != null && mounted) setState(() => _deadlineReminderTime = picked);
+                        final picked = await showTimePicker(
+                          context: context,
+                          initialTime: _deadlineReminderTime,
+                        );
+                        if (picked != null && mounted) {
+                          setState(() => _deadlineReminderTime = picked);
+                        }
                       },
                       icon: const Icon(Icons.schedule_rounded),
                       label: Text('Reminder at ${_deadlineReminderTime.format(context)}'),
@@ -482,8 +594,20 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
                   ),
                 ],
               ],
-              gap,
-              FilledButton(onPressed: _save, child: const Text('Save task')),
+              const SizedBox(height: 30),
+              SizedBox(
+                height: 58,
+                child: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(_id == null ? 'Save task' : 'Save changes'),
+                ),
+              ),
             ],
           ),
         ),
