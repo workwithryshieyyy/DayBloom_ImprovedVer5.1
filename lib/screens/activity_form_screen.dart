@@ -4,7 +4,6 @@ import '../logic.dart';
 import '../undo.dart';
 import '../notifications.dart';
 import '../validators.dart';
-import 'task_form_screen.dart';
 
 class ActivityFormScreen extends StatefulWidget {
   const ActivityFormScreen(
@@ -32,20 +31,11 @@ class ActivityFormScreen extends StatefulWidget {
 }
 
 class _ActivityFormScreenState extends State<ActivityFormScreen> {
-  static const List<String> categories = [
-    'School',
-    'Work',
-    'Personal',
-    'Fitness',
-    'Self-care',
-    'Other',
-  ];
-
   final _form = GlobalKey<FormState>();
   final _title = TextEditingController();
   final _alternative = TextEditingController();
   late String _date = widget.date;
-  String _category = categories.first;
+  bool _saving = false;
   String _repeat = 'none';
   Set<int> _repeatDays = {};
   static const _weekdayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -58,6 +48,9 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
   bool _reminderEnabled = true;
   int _reminderMinutes = 10;
 
+  String get _storedCategory =>
+      widget.activity?.category ?? widget.copyFrom?.category ?? widget.initialCategory ?? 'Personal';
+
   @override
   void initState() {
     super.initState();
@@ -65,7 +58,6 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
     _taskId = widget.linkedTaskId ?? a?.taskId;
     if (a == null) {
       _title.text = widget.initialTitle ?? '';
-      _category = widget.initialCategory ?? _category;
       _start = widget.initialStart ?? _start;
       final end = _start + (widget.initialLength ?? 60);
       _end = end > 23 * 60 + 59 ? 23 * 60 + 59 : end;
@@ -75,7 +67,6 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
     _title.text = a.title;
     _alternative.text = a.alternative;
     _date = widget.activity != null ? widget.date : (a.row['date'] as String);
-    _category = a.category;
     _repeat = a.repeat;
     _repeatDays = a.repeatDays;
     if (widget.copyFrom != null) {
@@ -158,115 +149,214 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     if (!_form.currentState!.validate()) return;
     if (_end <= _start) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('End time must be after start time.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('End time must be after start time.')),
+      );
       return;
     }
-    final day = await AppDb.instance.activitiesOn(widget.userId, _date);
-    final clashes = overlapping(day, _start, _end, widget.activity?.id);
-    if (!mounted) return;
-    if (clashes.isNotEmpty) {
-      final go = await _confirm('This overlaps with another activity.',
-          clashes.map((a) => '${a.title} (${a.timeRange})').join('\n'), 'Save anyway');
-      if (!go) return;
-    }
-    final existing = widget.activity;
-    var editEntireSeries = false;
-    if (existing != null && existing.repeat != 'none') {
-      final days = existing.repeatDays.toList()..sort();
-      const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-      final cadence = existing.repeat == 'daily'
-          ? 'every day'
-          : days.map((day) => dayNames[day - 1]).join(', ');
-      editEntireSeries = await showDialog<bool>(
-            context: context,
-            builder: (c) => AlertDialog(
-              title: const Text('Apply your changes to'),
-              content: Text(
-                'Only this day: ${widget.date}.\n\n'
-                'Entire series: every $cadence from ${existing.row['date']}. '
-                'This updates the saved repeating block on all matching dates.'),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Only this day')),
-                FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Entire series')),
-              ],
-            ),
-          ) ?? false;
-    }
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    final isOneOccurrence = existing != null && existing.repeat != 'none' && !editEntireSeries;
-    if (isOneOccurrence) {
-      final daySnap = await AppDb.instance.daySnapshot(widget.userId, widget.date);
-      await AppDb.instance.changeForDay(existing!.id, widget.date,
-        title: _title.text.trim(), category: _category, start: _start, end: _end,
-        fixed: _fixed, essential: _essential, alternative: _alternative.text.trim());
-      showUndo(messenger, 'Changed only ${widget.date}',
-          () => AppDb.instance.restoreDaySnapshot(widget.userId, widget.date, daySnap));
-    } else {
-      final before = existing == null
-          ? null
-          : await AppDb.instance.activitySnapshot(existing.id);
-      final savedId = await AppDb.instance.saveActivity(widget.activity?.id, {
-        'user_id': widget.userId,
-        'title': _title.text.trim(),
-        'category': _category,
-        'date': _date,
-        'start_min': _start,
-        'end_min': _end,
-        'fixed': _fixed ? 1 : 0,
-        'essential': _essential ? 1 : 0,
-        'alternative': _alternative.text.trim(),
-        'repeat': _repeat,
-        'repeat_days': _repeat == 'weekly' ? (_repeatDays.isEmpty ? DateTime.parse(_date).weekday.toString() : (_repeatDays.toList()..sort()).join(',')) : '',
-        'task_id': _taskId,
-        'reminder_enabled': _reminderEnabled ? 1 : 0,
-        'reminder_min': _reminderMinutes,
-      });
-      if (_saveAsRoutine) {
-        await AppDb.instance.saveRoutineTemplate(widget.userId, _title.text.trim(),
-          _category, _end - _start, fixed: _fixed, essential: _essential);
-      }
-      if (_reminderEnabled) {
-        final granted = await DayBloomNotifications.instance.requestPermission();
-        if (granted) {
-          await DayBloomNotifications.instance.scheduleBlock(
-            id: savedId, title: _title.text.trim(), date: _date,
-            startMinute: _start, minutesBefore: _reminderMinutes,
-            repeat: _repeat, repeatDays: (_repeatDays.toList()..sort()).join(','));
+
+    setState(() => _saving = true);
+
+    try {
+      final day = await AppDb.instance.activitiesOn(widget.userId, _date);
+      final clashes = overlapping(day, _start, _end, widget.activity?.id);
+      if (!mounted) return;
+
+      if (clashes.isNotEmpty) {
+        final go = await _confirm(
+          'This overlaps with another activity.',
+          clashes.map((a) => '${a.title} (${a.timeRange})').join('\n'),
+          'Save anyway',
+        );
+        if (!go) {
+          if (mounted) setState(() => _saving = false);
+          return;
         }
-      } else {
-        await DayBloomNotifications.instance.cancelBlock(savedId);
       }
-      if (before == null) {
-        showUndo(messenger, 'Time block added', () async {
-          await AppDb.instance.deleteActivity(savedId);
-          await DayBloomNotifications.instance.cancelBlock(savedId);
-        });
-      } else {
+
+      final existing = widget.activity;
+      var editEntireSeries = false;
+
+      if (existing != null && existing.repeat != 'none') {
+        final days = existing.repeatDays.toList()..sort();
+        const dayNames = [
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday',
+          'Sunday'
+        ];
+        final cadence = existing.repeat == 'daily'
+            ? 'every day'
+            : days.map((day) => dayNames[day - 1]).join(', ');
+
+        editEntireSeries = await showDialog<bool>(
+              context: context,
+              builder: (c) => AlertDialog(
+                title: const Text('Apply your changes to'),
+                content: Text(
+                  'Only this day: ${widget.date}.\n\n'
+                  'Entire series: every $cadence from ${existing.row['date']}. '
+                  'This updates the saved repeating block on all matching dates.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(c, false),
+                    child: const Text('Only this day'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(c, true),
+                    child: const Text('Entire series'),
+                  ),
+                ],
+              ),
+            ) ??
+            false;
+      }
+
+      if (!mounted) return;
+
+      final messenger = ScaffoldMessenger.of(context);
+      final isOneOccurrence =
+          existing != null && existing.repeat != 'none' && !editEntireSeries;
+
+      if (isOneOccurrence) {
+        final daySnap =
+            await AppDb.instance.daySnapshot(widget.userId, widget.date);
+        await AppDb.instance.changeForDay(
+          existing!.id,
+          widget.date,
+          title: _title.text.trim(),
+          category: _storedCategory,
+          start: _start,
+          end: _end,
+          fixed: _fixed,
+          essential: _essential,
+          alternative: _alternative.text.trim(),
+        );
         showUndo(
+          messenger,
+          'Time block updated successfully',
+          () => AppDb.instance.restoreDaySnapshot(
+            widget.userId,
+            widget.date,
+            daySnap,
+          ),
+        );
+      } else {
+        final before = existing == null
+            ? null
+            : await AppDb.instance.activitySnapshot(existing.id);
+
+        final savedId = await AppDb.instance.saveActivity(widget.activity?.id, {
+          'user_id': widget.userId,
+          'title': _title.text.trim(),
+          'category': _storedCategory,
+          'date': _date,
+          'start_min': _start,
+          'end_min': _end,
+          'fixed': _fixed ? 1 : 0,
+          'essential': _essential ? 1 : 0,
+          'alternative': _alternative.text.trim(),
+          'repeat': _repeat,
+          'repeat_days': _repeat == 'weekly'
+              ? (_repeatDays.isEmpty
+                  ? DateTime.parse(_date).weekday.toString()
+                  : (_repeatDays.toList()..sort()).join(','))
+              : '',
+          'task_id': _taskId,
+          'reminder_enabled': _reminderEnabled ? 1 : 0,
+          'reminder_min': _reminderMinutes,
+        });
+
+        if (_saveAsRoutine) {
+          try {
+            await AppDb.instance.saveRoutineTemplate(
+              widget.userId,
+              _title.text.trim(),
+              _storedCategory,
+              _end - _start,
+              fixed: _fixed,
+              essential: _essential,
+            );
+          } catch (_) {}
+        }
+
+        // Notification failures should not prevent a successfully saved block
+        // from closing the form.
+        try {
+          if (_reminderEnabled) {
+            final granted =
+                await DayBloomNotifications.instance.requestPermission();
+            if (granted) {
+              await DayBloomNotifications.instance.scheduleBlock(
+                id: savedId,
+                title: _title.text.trim(),
+                date: _date,
+                startMinute: _start,
+                minutesBefore: _reminderMinutes,
+                repeat: _repeat,
+                repeatDays: (_repeatDays.toList()..sort()).join(','),
+              );
+            }
+          } else {
+            await DayBloomNotifications.instance.cancelBlock(savedId);
+          }
+        } catch (_) {}
+
+        if (before == null) {
+          showUndo(messenger, 'Time block saved successfully', () async {
+            await AppDb.instance.deleteActivity(savedId);
+            await DayBloomNotifications.instance.cancelBlock(savedId);
+          });
+        } else {
+          showUndo(
             messenger,
-            existing!.repeat != 'none' ? 'Changed the entire series' : 'Time block updated',
+            existing!.repeat != 'none'
+                ? 'Time block series updated successfully'
+                : 'Time block updated successfully',
             () async {
               await AppDb.instance.restoreActivitySnapshot(savedId, before);
               final oldRow = before['row'] as Map<String, Object?>?;
-              if (oldRow != null && (oldRow['reminder_enabled'] as int? ?? 1) == 1) {
+              if (oldRow != null &&
+                  (oldRow['reminder_enabled'] as int? ?? 1) == 1) {
                 await DayBloomNotifications.instance.scheduleBlock(
-                  id: savedId, title: oldRow['title'] as String,
-                  date: oldRow['date'] as String, startMinute: oldRow['start_min'] as int,
+                  id: savedId,
+                  title: oldRow['title'] as String,
+                  date: oldRow['date'] as String,
+                  startMinute: oldRow['start_min'] as int,
                   minutesBefore: oldRow['reminder_min'] as int? ?? 10,
                   repeat: oldRow['repeat'] as String? ?? 'none',
-                  repeatDays: oldRow['repeat_days'] as String? ?? '');
+                  repeatDays: oldRow['repeat_days'] as String? ?? '',
+                );
               } else {
                 await DayBloomNotifications.instance.cancelBlock(savedId);
               }
-            });
+            },
+          );
+        }
       }
+
+      notifyDataChanged();
+
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save time block: $error'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    notifyDataChanged();
-    if (mounted) Navigator.pop(context, true);
   }
 
   Future<void> _delete() async {
@@ -336,13 +426,6 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
                       ? 'Activity title is required.'
                       : null,
                   decoration: const InputDecoration(labelText: 'Title')),
-              gap,
-              DropdownButtonFormField<String>(
-                initialValue: _category,
-                decoration: const InputDecoration(labelText: 'Category'),
-                items: [for (final c in categories) DropdownMenuItem(value: c, child: Text(c))],
-                onChanged: (v) => _category = v!,
-              ),
               gap,
               OutlinedButton.icon(
                   onPressed: _pickDate,
@@ -461,7 +544,16 @@ class _ActivityFormScreenState extends State<ActivityFormScreen> {
                 title: const Text('Save as a routine template'),
                 subtitle: const Text('Add this routine to another day in one tap.'),
               ),
-              FilledButton(onPressed: _save, child: const Text('Save time block')),
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: _saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Save time block'),
+              ),
               if (editing) ...[
                 gap,
                 OutlinedButton.icon(
