@@ -9,9 +9,10 @@ import '../widgets.dart';
 import 'task_form_screen.dart';
 
 class TasksScreen extends StatefulWidget {
-  const TasksScreen({super.key, required this.userId, this.onTaskSaved});
+  const TasksScreen({super.key, required this.userId, this.onTaskSaved, this.onSelectedListChanged});
   final int userId;
   final ValueChanged<String>? onTaskSaved;
+  final ValueChanged<int?>? onSelectedListChanged;
   @override
   State<TasksScreen> createState() => _TasksScreenState();
 }
@@ -41,15 +42,28 @@ class _TasksScreenState extends State<TasksScreen> {
       AppDb.instance.tasks(widget.userId, includeAll: true),
       AppDb.instance.taskLists(widget.userId),
     ]);
-    if (mounted) setState(() {
-      _tasks = results[0] as List<Map<String, Object?>>;
-      _lists = results[1] as List<Map<String, Object?>>;
+    if (!mounted) return;
+    final loadedTasks = results[0] as List<Map<String, Object?>>;
+    final loadedLists = results[1] as List<Map<String, Object?>>;
+    final selectionExists = loadedLists.any((list) => list['id'] == _selectedListId);
+    final nextSelectedId = selectionExists
+        ? _selectedListId
+        : (loadedLists.isNotEmpty ? loadedLists.first['id'] as int : null);
+    setState(() {
+      _tasks = loadedTasks;
+      _lists = loadedLists;
+      _selectedListId = nextSelectedId;
     });
+    widget.onSelectedListChanged?.call(nextSelectedId);
   }
 
   Future<void> _open([Map<String, Object?>? task]) async {
     final result = await Navigator.of(context).push<String>(MaterialPageRoute(
-      builder: (_) => TaskFormScreen(userId: widget.userId, task: task),
+      builder: (_) => TaskFormScreen(
+        userId: widget.userId,
+        task: task,
+        initialListId: task == null ? _selectedListId : null,
+      ),
     ));
     if (!mounted) return;
     _load();
@@ -151,7 +165,10 @@ class _TasksScreenState extends State<TasksScreen> {
     try {
       final id = await AppDb.instance.createTaskList(widget.userId, name);
       await _load();
-      if (mounted) setState(() => _selectedListId = id);
+      if (mounted) {
+        setState(() => _selectedListId = id);
+        widget.onSelectedListChanged?.call(id);
+      }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('A list with that name already exists.')));
     }
@@ -289,7 +306,10 @@ class _TasksScreenState extends State<TasksScreen> {
             showUndo(ScaffoldMessenger.of(context), 'Deleted list “$currentName”',
               () => AppDb.instance.restoreTrash(trashId));
           }
-          if (_selectedListId == id) _selectedListId = null;
+          if (_selectedListId == id) {
+            _selectedListId = destinations.first['id'] as int;
+            widget.onSelectedListChanged?.call(_selectedListId);
+          }
         }
       }
     }
@@ -384,25 +404,134 @@ class _TasksScreenState extends State<TasksScreen> {
     );
   }
 
-  Widget _chips(List<String> options, String selected, void Function(String) pick) =>
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            for (final o in options)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text(o),
-                  selected: selected == o,
-                  showCheckmark: false,
-                  onSelected: (_) => setState(() => pick(o)),
+  Widget _listSelector(Map<String, Object?> list) {
+    final cs = context.cs;
+    final selected = _selectedListId == list['id'];
+    final color = _listColor(list['color'] as String?, cs);
+
+    return GestureDetector(
+      onLongPress: () => _manageList(list),
+      child: Material(
+        color: selected ? color : cs.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () {
+            final id = list['id'] as int;
+            setState(() => _selectedListId = id);
+            widget.onSelectedListChanged?.call(id);
+          },
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 54, maxWidth: 180),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: selected ? cs.primary : cs.outlineVariant,
+                width: selected ? 1.5 : 1,
+              ),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: selected ? cs.surface.withValues(alpha: 0.72) : color,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(_listIcon(list['icon'] as String?), size: 17, color: cs.onSurface),
+              ),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Text(
+                  list['name'] as String,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+                    color: cs.onSurface,
+                  ),
                 ),
               ),
-          ],
+              if (selected) ...[
+                const SizedBox(width: 5),
+                Icon(Icons.check_rounded, size: 16, color: cs.onSurface),
+              ],
+            ]),
+          ),
         ),
-      );
+      ),
+    );
+  }
+
+  Widget _statusFilters() {
+    final cs = context.cs;
+    const options = [
+      ('Pending', Icons.radio_button_unchecked_rounded),
+      ('Overdue', Icons.warning_amber_rounded),
+      ('Done', Icons.check_circle_outline_rounded),
+      ('All', Icons.list_alt_rounded),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            'TASK STATUS',
+            style: TextStyle(
+              fontSize: 11,
+              letterSpacing: 1.1,
+              fontWeight: FontWeight.w900,
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHighest.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(children: [
+            for (final option in options)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Material(
+                    color: _status == option.$1 ? cs.primary : Colors.transparent,
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => setState(() => _status = option.$1),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(option.$2, size: 17,
+                            color: _status == option.$1 ? cs.onPrimary : cs.onSurfaceVariant),
+                          const SizedBox(height: 3),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(option.$1, style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: _status == option.$1 ? cs.onPrimary : cs.onSurfaceVariant,
+                            )),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      ]),
+    );
+  }
 
   Widget _groupHeader(String g, bool byPriority) {
     final cs = context.cs;
@@ -434,12 +563,10 @@ class _TasksScreenState extends State<TasksScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = context.cs;
     final shown = _tasks.where(_matches).toList();
     const byPriority = true;
     final groups = priorities;
     const key = 'priority';
-    final overdueCount = _tasks.where(_isOverdue).length;
     return Scaffold(
       appBar: AppBar(title: const Text('Tasks')),
       body: Column(
@@ -464,38 +591,20 @@ class _TasksScreenState extends State<TasksScreen> {
               ],
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(children: [
-              Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: const Text('All lists'), selected: _selectedListId == null, onSelected: (_) => setState(() => _selectedListId = null))),
-              for (final list in _lists)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: GestureDetector(
-                    onLongPress: () => _manageList(list),
-                    child: ChoiceChip(
-                      avatar: Icon(_listIcon(list['icon'] as String?), size: 16),
-                      label: Text(list['name'] as String),
-                      selected: _selectedListId == list['id'],
-                      selectedColor: _listColor(list['color'] as String?, context.cs),
-                      onSelected: (_) => setState(() => _selectedListId = list['id'] as int),
-                    ),
+          SizedBox(
+            height: 62,
+            child: _lists.isEmpty
+                ? const Center(child: Text('Create a list to get started.'))
+                : ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _lists.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 9),
+                    itemBuilder: (context, index) => _listSelector(_lists[index]),
                   ),
-                ),
-            ]),
           ),
-          const SizedBox(height: 10),
-          _chips(['Pending', 'Overdue', 'Done', 'All'], _status, (v) => _status = v),
-          if (overdueCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: ActionChip(
-                avatar: Icon(Icons.error_outline_rounded, color: cs.error),
-                label: Text('$overdueCount overdue · View tasks'),
-                onPressed: () => setState(() => _status = 'Overdue'),
-              ),
-            ),
+          const SizedBox(height: 14),
+          _statusFilters(),
           Expanded(
             child: shown.isEmpty
                 ? const Center(child: EmptyState('No tasks here.', icon: Icons.inbox_rounded))
