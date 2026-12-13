@@ -11,13 +11,18 @@ Future<void> main() async {
   final userId = await AppDb.instance.currentUserId();
   if (userId != null) {
     await loadThemeFor(userId);
-    final user = await AppDb.instance.user(userId);
-    await DayBloomNotifications.instance.scheduleEveningReview(
-      user['review_time'] as String? ?? '20:30', enabled: user['review_enabled'] != 0);
-    if (await DayBloomNotifications.instance.notificationsEnabled()) {
-      await DayBloomNotifications.instance.syncItems(
-        tasks: await AppDb.instance.tasks(userId, includeAll: true),
-        blocks: await AppDb.instance.allActivities(userId));
+    // Notification problems must never stop the app from opening.
+    try {
+      final user = await AppDb.instance.user(userId);
+      await DayBloomNotifications.instance.scheduleEveningReview(
+        user['review_time'] as String? ?? '20:30', enabled: user['review_enabled'] != 0);
+      if (await DayBloomNotifications.instance.notificationsEnabled()) {
+        await DayBloomNotifications.instance.syncItems(
+          tasks: await AppDb.instance.tasks(userId, includeAll: true),
+          blocks: await AppDb.instance.allActivities(userId));
+      }
+    } catch (e) {
+      debugPrint('Notification sync failed: $e');
     }
   }
   runApp(DayBloomApp(userId: userId));
