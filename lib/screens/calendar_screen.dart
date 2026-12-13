@@ -7,7 +7,7 @@ import '../notifications.dart';
 import '../validators.dart';
 import '../widgets.dart';
 import 'activity_form_screen.dart';
-import 'rescue_screen.dart';
+import 'wake_adjust_screen.dart';
 import 'routines_screen.dart';
 
 class CalendarScreen extends StatefulWidget {
@@ -19,7 +19,7 @@ class CalendarScreen extends StatefulWidget {
 
 /// Wake-up / sleep markers drawn on every day of the timeline. They come from
 /// the Profile times (not stored as activities) so they never affect progress,
-/// reminders or Rescue My Day.
+/// or reminders.
 class _DayMark {
   const _DayMark(this.label, this.start, this.end, this.icon, {this.adjusted = false});
   final String label;
@@ -203,6 +203,7 @@ class CalendarScreenState extends State<CalendarScreen> {
     final planned = int.parse(wakeParts[0]) * 60 + int.parse(wakeParts[1]);
     final actual = now.hour * 60 + now.minute;
     final delay = actual - planned;
+    if (!mounted) return;
     if (delay <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('You are up on time. Your schedule can stay as planned!')),
@@ -215,105 +216,10 @@ class CalendarScreenState extends State<CalendarScreen> {
       );
       return;
     }
-
-    final checkins = await AppDb.instance.checkinsOn(widget.userId, today);
-    final items = await AppDb.instance.activitiesOn(widget.userId, today);
-    if (!mounted) return;
-    final candidates = items.where((activity) {
-      if (activity.fixed || checkins[activity.id]?['status'] == 'done') return false;
-      if (activity.start < planned) return false;
-      return activity.start + delay < 1439 && activity.end + delay <= 1439;
-    }).toList();
-
-    // The Wake up marker always moves to the time you actually woke up.
-    // Flexible blocks only shift if you choose them below.
-    final selectedIds = candidates.map((activity) => activity.id).toSet();
-    final Set<int>? selected = candidates.isEmpty ? <int>{} : await showDialog<Set<int>>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Preview your adjusted day'),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 380),
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                Text(
-                  'You woke ${delay ~/ 60 > 0 ? '${delay ~/ 60}h ' : ''}${delay % 60}m later than planned. Choose which flexible blocks to shift. Nothing changes until you apply the selected changes.',
-                ),
-                const SizedBox(height: 12),
-                for (final activity in candidates)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: selectedIds.contains(activity.id),
-                    onChanged: (checked) {
-                      setDialogState(() {
-                        if (checked == true) {
-                          selectedIds.add(activity.id);
-                        } else {
-                          selectedIds.remove(activity.id);
-                        }
-                      });
-                    },
-                    title: Text(activity.title),
-                    subtitle: Text(
-                      '${clock(activity.start)} – ${clock(activity.end)}  →  ${clock(activity.start + delay)} – ${clock(activity.end + delay)}',
-                    ),
-                    controlAffinity: ListTileControlAffinity.leading,
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: selectedIds.isEmpty
-                  ? null
-                  : () => Navigator.pop(dialogContext, Set<int>.from(selectedIds)),
-              child: const Text('Apply selected changes'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (selected == null || !mounted) return;
-
-    final messenger = ScaffoldMessenger.of(context);
-    final daySnap = await AppDb.instance.daySnapshot(widget.userId, today);
-    for (final activity in candidates) {
-      if (!selected.contains(activity.id)) continue;
-      await AppDb.instance.changeForDay(
-        activity.id,
-        today,
-        title: activity.title,
-        category: activity.category,
-        start: activity.start + delay,
-        end: activity.end + delay,
-        fixed: activity.fixed,
-        essential: activity.essential,
-        alternative: activity.alternative,
-      );
-    }
-    final adjustmentId = await AppDb.instance.recordDailyAdjustment(
-      widget.userId,
-      today,
-      null,
-      'wake_up_adjustment',
-    );
+    // Shows the adjusted day first; you can edit it before confirming.
+    await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => WakeAdjustScreen(userId: widget.userId, delay: delay)));
     await _load();
-    showUndo(
-        messenger,
-        selected.isEmpty
-            ? 'Your wake-up time was updated for today'
-            : 'Your wake-up time and selected blocks were updated for today',
-        () async {
-      await AppDb.instance.restoreDaySnapshot(widget.userId, today, daySnap);
-      await AppDb.instance.removeAdjustment(adjustmentId);
-      await _load();
-    });
   }
 
   void _select(DateTime day) {
