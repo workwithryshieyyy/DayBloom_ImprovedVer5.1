@@ -9,8 +9,9 @@ import '../widgets.dart';
 import 'task_form_screen.dart';
 
 class TasksScreen extends StatefulWidget {
-  const TasksScreen({super.key, required this.userId});
+  const TasksScreen({super.key, required this.userId, this.onTaskSaved});
   final int userId;
+  final ValueChanged<String>? onTaskSaved;
   @override
   State<TasksScreen> createState() => _TasksScreenState();
 }
@@ -47,9 +48,12 @@ class _TasksScreenState extends State<TasksScreen> {
   }
 
   Future<void> _open([Map<String, Object?>? task]) async {
-    await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => TaskFormScreen(userId: widget.userId, task: task)));
+    final result = await Navigator.of(context).push<String>(MaterialPageRoute(
+      builder: (_) => TaskFormScreen(userId: widget.userId, task: task),
+    ));
+    if (!mounted) return;
     _load();
+    if (result != null) widget.onTaskSaved?.call(result);
   }
 
   bool _isOverdue(Map<String, Object?> t) {
