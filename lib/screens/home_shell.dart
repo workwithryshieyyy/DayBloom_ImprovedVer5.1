@@ -267,7 +267,7 @@ class OnboardingScreen extends StatelessWidget {
             _step(context, Icons.battery_charging_full_rounded, 'Check your energy',
                 'Choose Low, Moderate, or High. DayBloom uses this to make gentler or more focused suggestions.'),
             _step(context, Icons.healing_rounded, 'Adjust when plans change',
-                'Use Rescue My Day to review suggested schedule changes. Your schedule changes only after you approve them.'),
+                'Tap “I’m awake” on your Calendar if you start late. DayBloom suggests an adjusted day that you can edit, and your schedule changes only after you confirm.'),
             _step(context, Icons.spa_rounded, 'Progress is not perfection',
                 'Your Progress page highlights completed tasks and your energy patterns.'),
             const SizedBox(height: 14),
