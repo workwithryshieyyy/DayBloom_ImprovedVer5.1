@@ -29,6 +29,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   TodayPlanProgress _plan = const TodayPlanProgress(0, 0);
   List<Activity> _blocks = [];
   Map<int, Map<String, Object?>> _checkins = {};
+  List<int> _focusIds = [];
 
   @override
   void initState() {
@@ -59,6 +60,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.userId, historyStart, today);
     final rescueDates = await AppDb.instance.rescueDatesBetween(
         widget.userId, historyStart, today);
+    final focus = await AppDb.instance.dailyFocus(widget.userId, today);
     if (!mounted) return;
 
     final winDates = <String>{
@@ -81,6 +83,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _plan = plan;
       _blocks = day;
       _checkins = checkins;
+      _focusIds = [for (final f in focus) f['id'] as int];
     });
   }
 
@@ -127,6 +130,160 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ],
       );
+
+  Future<void> _toggleFocusDone(Map<String, Object?> task) async {
+    final id = task['id'] as int;
+    final wasDone = task['done'] == 1;
+    final messenger = ScaffoldMessenger.of(context);
+    await AppDb.instance.setTaskDone(id, !wasDone);
+    notifyDataChanged();
+    showUndo(
+      messenger,
+      wasDone ? 'Marked “${task['title']}” as not done' : 'Nice, “${task['title']}” is done.',
+      () => AppDb.instance.setTaskDone(id, wasDone),
+    );
+  }
+
+  Future<void> _chooseFocus() async {
+    final today = dateKey(DateTime.now());
+    final cs = context.cs;
+    // Pending tasks for today, plus anything already chosen (even if done).
+    final candidates =
+        _tasks.where((t) => t['done'] == 0 || _focusIds.contains(t['id'])).toList();
+    final selected = <int>[
+      for (final id in _focusIds)
+        if (candidates.any((t) => t['id'] == id)) id
+    ];
+    final result = await showModalBottomSheet<List<int>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Choose today’s focus',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text('Pick up to three. ${selected.length}/3 chosen.',
+                    style: TextStyle(color: cs.onSurfaceVariant)),
+                const SizedBox(height: 8),
+                if (candidates.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Text('You have no tasks for today yet. Add one with the + button first.',
+                        style: TextStyle(color: cs.onSurfaceVariant)),
+                  )
+                else
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final t in candidates)
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: selected.contains(t['id']),
+                            onChanged: (selected.length >= 3 && !selected.contains(t['id']))
+                                ? null
+                                : (checked) => setSheetState(() {
+                                      final id = t['id'] as int;
+                                      if (checked == true) {
+                                        if (selected.length < 3) selected.add(id);
+                                      } else {
+                                        selected.remove(id);
+                                      }
+                                    }),
+                            title: Text(t['title'] as String,
+                                style: const TextStyle(fontWeight: FontWeight.w700)),
+                            subtitle: Text('${t['list_name']} · ${t['priority']} priority'),
+                          ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                FilledButton(
+                  onPressed: () => Navigator.pop(sheetContext, List<int>.from(selected)),
+                  child: const Text('Save focus'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    await AppDb.instance.saveDailyFocus(widget.userId, today, result);
+    notifyDataChanged();
+  }
+
+  Widget _focusCard() {
+    final cs = context.cs;
+    final focus = [
+      for (final id in _focusIds) ..._tasks.where((t) => t['id'] == id)
+    ];
+    final doneCount = focus.where((t) => t['done'] == 1).length;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 8, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.flag_rounded, color: cs.primary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('Today’s focus',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+                ),
+                TextButton(
+                  onPressed: _chooseFocus,
+                  child: Text(focus.isEmpty ? 'Choose' : 'Edit'),
+                ),
+              ],
+            ),
+            if (focus.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(right: 8, bottom: 4),
+                child: Text(
+                  'Pick up to three things that matter most today. Everything else is a bonus.',
+                  style: TextStyle(color: cs.onSurfaceVariant),
+                ),
+              )
+            else ...[
+              for (final t in focus)
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: t['done'] == 1,
+                  onChanged: (_) => _toggleFocusDone(t),
+                  title: Text(
+                    t['title'] as String,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      decoration: t['done'] == 1 ? TextDecoration.lineThrough : null,
+                      color: t['done'] == 1 ? cs.onSurfaceVariant : cs.onSurface,
+                    ),
+                  ),
+                ),
+              if (doneCount == focus.length)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, right: 8, bottom: 2),
+                  child: Text('You did what mattered most today. That is enough.',
+                      style: TextStyle(color: cs.primary, fontWeight: FontWeight.w700)),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _nextCard() {
     final cs = context.cs;
@@ -248,6 +405,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: BloomCard(done: _plan.done, pending: _plan.pending),
         ),
         _nextCard(),
+        _focusCard(),
         const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerLeft,
@@ -273,19 +431,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () => _go(EnergyScreen(userId: widget.userId)),
           ),
-        ),
-        Row(
-          children: [
-            Expanded(
-                child: ActionTile(
-                    icon: Icons.add_task_rounded, label: 'Add task', onTap: () => _open())),
-            const SizedBox(width: 10),
-            Expanded(
-                child: ActionTile(
-                    icon: Icons.calendar_month_rounded,
-                    label: 'Open calendar',
-                    onTap: () => widget.onOpenCalendar?.call())),
-          ],
         ),
         const SizedBox(height: 8),
         const SectionTitle('Tasks to do', icon: Icons.checklist_rounded),
